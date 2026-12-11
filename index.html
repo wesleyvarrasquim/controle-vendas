@@ -20,6 +20,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid 
 .pn{background:var(--pn);border:1px solid var(--ln);border-radius:8px;padding:20px;margin-bottom:20px}
 .mu{color:var(--mu);font-size:14px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media print{header,nav,.noprint,#st{display:none!important}body{background:#fff;color:#000}.pn{border:0;padding:0}#login{display:none}}
+tfoot td{border-top:2px solid var(--ink)}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mu)}.stack td:empty{display:none}}
 </style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
 
@@ -61,7 +63,7 @@ input.sm{min-height:36px;width:6em}
 </style>
 <main class="w"><form id="novaSenha" class="pn" hidden style="margin-top:20px"><h2>Nova senha</h2><div class="flt"><input name="senha" type="password" minlength="8" autocomplete="new-password" placeholder="Nova senha (mín. 8)" required><button class="pri">Salvar senha</button></div></form><div id="st" role="status"></div>
 <section id="v-fechamento"></section><section id="v-vendas" hidden></section><section id="v-compras" hidden></section>
-<section id="v-ranking" hidden></section><section id="v-alertas" hidden></section><section id="v-config" hidden></section>
+<section id="v-ranking" hidden></section><section id="v-alertas" hidden></section><section id="v-relatorios" hidden></section><section id="v-config" hidden></section>
 </main></div>
 
 <script>
@@ -79,7 +81,7 @@ const MESN=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agost
 const mesNome=m=>{const[y,mm]=m.split('-');return MESN[+mm-1]+' '+y};
 const now=new Date();let mes=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
 let tab='fechamento',fv='',fc='',D=null,busy=false;
-const TABS=[['fechamento','Fechamento'],['vendas','Vendas'],['compras','Compras'],['ranking','Clientes e fornecedores'],['alertas','Alertas'],['config','Cadastros e sócios']];
+const TABS=[['fechamento','Fechamento'],['vendas','Vendas'],['compras','Compras'],['ranking','Clientes e fornecedores'],['alertas','Alertas'],['relatorios','Relatórios'],['config','Cadastros e sócios']];
 
 function st(m,err){$('st').textContent=m||'';$('st').className=err?'err':''}
 
@@ -182,7 +184,71 @@ function rCfg(){$('v-config').innerHTML=`<div class="hero"><div class="pn"><h2>D
  ${D.clientes.map(c=>`<tr><td>${esc(c.nome)}</td><td class="n"><input class="sm" id="cn${esc(c.id)}" inputmode="decimal" value="${esc(+c.nf)}"></td><td class="n"><input class="sm" id="ct${esc(c.id)}" inputmode="decimal" value="${esc(+c.ticket)}"></td><td><button class="del" data-cli="${esc(c.id)}">Salvar</button></td></tr>`).join('')}
  </tbody></table></div></div>`}
 
-const R={fechamento:rFech,vendas:rVendas,compras:rCompras,ranking:rRank,alertas:rAl,config:rCfg};
+/* relatórios */
+const REL={tipo:'vendas',de:'',ate:'',grupo:'cliente',filtro:'',rows:null,carregando:false,erro:''};
+const mAdd=(m,n)=>{const[y,mm]=m.split('-').map(Number);const d=new Date(y,mm-1+n,1);return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`};
+async function relBuscar(){
+ if(!REL.de||!REL.ate)return;REL.carregando=true;REL.erro='';rRel();
+ try{const de=REL.de+'-01',ate=REL.ate+'-01';
+  if(REL.tipo==='vendas'){const r=await sb.from('vendas').select('id,mes,valor,nf_pct,ticket_pct,obs,clientes(nome)').gte('mes',de).lte('mes',ate).order('mes').order('id');
+   REL.rows=ck(r).map(x=>({id:x.id,mes:x.mes.slice(0,7),cliente:x.clientes?.nome||'—',valor:+x.valor,nf:x.valor*x.nf_pct/100,ticket:x.valor*x.ticket_pct/100,obs:x.obs||''}))}
+  else{const r=await sb.from('compras').select('id,mes,pedido,custo,obs,fornecedores(nome),clientes(nome)').gte('mes',de).lte('mes',ate).order('mes').order('pedido');
+   REL.rows=ck(r).map(x=>({id:x.id,mes:x.mes.slice(0,7),pedido:x.pedido,fornecedor:x.fornecedores?.nome||'—',cliente:x.clientes?.nome||'—',custo:+x.custo,obs:x.obs||''}))}
+ }catch(e){REL.erro='Não consegui buscar: '+(e.message||e);REL.rows=null}
+ REL.carregando=false;rRel()}
+function relDados(){const v=REL.tipo==='vendas';let rows=(REL.rows||[]).filter(x=>!REL.filtro||x.cliente===REL.filtro||x.fornecedor===REL.filtro);
+ const val=x=>v?x.valor:x.custo;
+ const tot={n:rows.length,t:rows.reduce((a,x)=>a+val(x),0),nf:v?rows.reduce((a,x)=>a+x.nf,0):0,tk:v?rows.reduce((a,x)=>a+x.ticket,0):0};
+ let grupos=null;
+ if(REL.grupo!=='lista'){const g={};rows.forEach(x=>{const k=REL.grupo==='mes'?x.mes:x[REL.grupo];g[k]=g[k]||{n:0,t:0,nf:0,tk:0};g[k].n++;g[k].t+=val(x);if(v){g[k].nf+=x.nf;g[k].tk+=x.ticket}});
+  grupos=Object.entries(g).sort((a,b)=>REL.grupo==='mes'?a[0].localeCompare(b[0]):b[1].t-a[1].t)}
+ return{v,rows,tot,grupos}}
+function relTabela(){const{v,rows,tot,grupos}=relDados();
+ const nomeG={cliente:'Cliente',fornecedor:'Fornecedor',mes:'Mês'}[REL.grupo];
+ const lbl=k=>REL.grupo==='mes'?mesNome(k):k;
+ if(grupos){const mx=Math.max(...grupos.map(g=>g[1].t),1);
+  return`<div class="scroll"><table class="stack"><thead><tr><th>${nomeG}</th><th class="n">Qtd.</th><th class="n">${v?'Vendido':'Custo'}</th>${v?'<th class="n">NF</th><th class="n">Ticket</th><th class="n">Valor real</th>':''}<th class="n">% do total</th></tr></thead><tbody>
+  ${grupos.map(([k,g])=>`<tr><td>${esc(lbl(k))}</td><td class="n">${g.n}</td><td class="n"><b>${brl(g.t)}</b></td>${v?`<td class="n">${brl(g.nf)}</td><td class="n">${brl(g.tk)}</td><td class="n">${brl(g.t-g.nf-g.tk)}</td>`:''}<td class="n">${tot.t?(g.t/tot.t*100).toFixed(1):'0.0'}%</td></tr>`).join('')}
+  </tbody><tfoot><tr><td><b>Total</b></td><td class="n"><b>${tot.n}</b></td><td class="n"><b>${brl(tot.t)}</b></td>${v?`<td class="n"><b>${brl(tot.nf)}</b></td><td class="n"><b>${brl(tot.tk)}</b></td><td class="n"><b>${brl(tot.t-tot.nf-tot.tk)}</b></td>`:''}<td class="n">100%</td></tr></tfoot></table></div>`}
+ return`<div class="scroll"><table class="stack"><thead><tr><th>Mês</th>${v?'<th>Cliente</th><th class="n">Valor</th><th class="n">NF</th><th class="n">Ticket</th><th class="n">Valor real</th>':'<th>Pedido</th><th>Fornecedor</th><th>Cliente</th><th class="n">Custo</th>'}<th>Obs.</th></tr></thead><tbody>
+  ${rows.map(x=>`<tr><td>${esc(mesNome(x.mes))}</td>${v?`<td>${esc(x.cliente)}</td><td class="n">${brl(x.valor)}</td><td class="n">${brl(x.nf)}</td><td class="n">${brl(x.ticket)}</td><td class="n">${brl(x.valor-x.nf-x.ticket)}</td>`:`<td>${esc(x.pedido??'—')}</td><td>${esc(x.fornecedor)}</td><td>${esc(x.cliente)}</td><td class="n">${brl(x.custo)}</td>`}<td class="mu">${esc(x.obs)}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td colspan="${v?2:4}"><b>Total (${tot.n})</b></td><td class="n"><b>${brl(tot.t)}</b></td>${v?`<td class="n"><b>${brl(tot.nf)}</b></td><td class="n"><b>${brl(tot.tk)}</b></td><td class="n"><b>${brl(tot.t-tot.nf-tot.tk)}</b></td>`:''}<td></td></tr></tfoot></table></div>`}
+function rRel(){
+ if(!REL.de){REL.ate=mes;REL.de=mAdd(mes,-1)}
+ const v=REL.tipo==='vendas';const opts=REL.rows?[...new Set(REL.rows.map(x=>v?x.cliente:x.fornecedor))].sort():[];
+ const grupos=v?[['cliente','Por cliente'],['mes','Por mês'],['lista','Lista completa']]:[['fornecedor','Por fornecedor'],['cliente','Por cliente'],['mes','Por mês'],['lista','Lista completa']];
+ if(!grupos.some(g=>g[0]===REL.grupo))REL.grupo=grupos[0][0];
+ const d=REL.rows?relDados():null;
+ $('v-relatorios').innerHTML=`<div class="pn noprint"><h2>Relatórios</h2>
+ <form class="g" id="fR"><label>Relatório<select name="tipo"><option value="vendas" ${v?'selected':''}>Vendas</option><option value="compras" ${!v?'selected':''}>Compras</option></select></label>
+ <label>De<input type="month" name="de" value="${esc(REL.de)}" required></label><label>Até<input type="month" name="ate" value="${esc(REL.ate)}" required></label>
+ <label>Agrupar<select name="grupo">${grupos.map(([k,n])=>`<option value="${k}" ${k===REL.grupo?'selected':''}>${n}</option>`).join('')}</select></label>
+ <label>${v?'Cliente':'Fornecedor'}<select name="filtro"><option value="">Todos</option>${opts.map(o=>`<option ${o===REL.filtro?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+ <button class="pri">Gerar relatório</button></form>
+ <div class="flt" style="margin:12px 0 0">${[['Este mês',0,0],['Últimos 3 meses',-2,0],['Últimos 6 meses',-5,0],['Este ano','ano',0]].map(([n,a])=>`<button type="button" class="del" data-per="${a}">${n}</button>`).join('')}</div></div>
+ <div class="pn" id="relOut">${REL.carregando?'<p class="mu">Buscando…</p>':REL.erro?`<p class="err" style="color:var(--ac)">${esc(REL.erro)}</p>`:!d?'<p class="mu">Escolha o período e clique em Gerar relatório.</p>':
+ `<div class="flt"><div style="flex:1"><h2 style="margin:0">${v?'Vendas':'Compras'}${REL.filtro?' · '+esc(REL.filtro):''}</h2><span class="mu">${esc(mesNome(REL.de))} a ${esc(mesNome(REL.ate))}</span></div>
+  <span class="noprint"><button type="button" id="csv">Baixar Excel (CSV)</button> <button type="button" id="imp">Imprimir / PDF</button></span></div>
+  <div class="split" style="margin:0 0 16px"><div><span class="mu">${v?'Total vendido':'Total comprado'}</span><b>${brl(d.tot.t)}</b></div><div><span class="mu">Lançamentos</span><b>${d.tot.n}</b></div>
+  ${v?`<div><span class="mu">NF + ticket</span><b>${brl(d.tot.nf+d.tot.tk)}</b></div><div><span class="mu">Valor real</span><b>${brl(d.tot.t-d.tot.nf-d.tot.tk)}</b></div>`:`<div><span class="mu">Média por compra</span><b>${brl(d.tot.n?d.tot.t/d.tot.n:0)}</b></div>`}</div>
+  ${d.tot.n?relTabela():'<p class="mu">Nenhum lançamento neste período.</p>'}`}</div>`}
+function relCSV(){const{v,rows}=relDados();const f=n=>n.toFixed(2).replace('.',',');const c=s=>'"'+String(s??'').replace(/"/g,'""')+'"';
+ const cab=v?['Mês','Cliente','Valor','NF','Ticket','Valor real','Obs.']:['Mês','Pedido','Fornecedor','Cliente','Custo','Obs.'];
+ const lin=rows.map(x=>v?[x.mes,x.cliente,f(x.valor),f(x.nf),f(x.ticket),f(x.valor-x.nf-x.ticket),x.obs]:[x.mes,x.pedido??'',x.fornecedor,x.cliente,f(x.custo),x.obs]);
+ const txt='﻿'+[cab,...lin].map(l=>l.map(c).join(';')).join('\r\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv;charset=utf-8'}));
+ a.download=`relatorio-${REL.tipo}-${REL.de}-a-${REL.ate}${REL.filtro?'-'+REL.filtro.toLowerCase().replace(/[^a-z0-9]+/g,'-'):''}.csv`;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500)}
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.id==='csv')relCSV();if(b.id==='imp')window.print();
+ if(b.dataset.per!=null){const p=b.dataset.per;REL.ate=mes;REL.de=p==='ano'?mes.slice(0,4)+'-01':mAdd(mes,+p);relBuscar()}});
+document.addEventListener('change',e=>{if(e.target.form?.id!=='fR')return;const n=e.target.name;
+ if(n==='tipo'){REL.tipo=e.target.value;REL.rows=null;REL.filtro='';REL.grupo=REL.tipo==='vendas'?'cliente':'fornecedor';rRel()}
+ if(n==='grupo'){REL.grupo=e.target.value;if(REL.rows)rRel()}
+ if(n==='filtro'){REL.filtro=e.target.value;if(REL.rows)rRel()}});
+document.addEventListener('submit',e=>{if(e.target.id!=='fR')return;const f=new FormData(e.target);
+ REL.de=f.get('de');REL.ate=f.get('ate');if(REL.de>REL.ate)[REL.de,REL.ate]=[REL.ate,REL.de];REL.filtro=f.get('filtro');relBuscar()});
+
+const R={fechamento:rFech,vendas:rVendas,compras:rCompras,ranking:rRank,alertas:rAl,relatorios:rRel,config:rCfg};
 function show(){const n=D?alertas().filter(a=>a[2]===1).length:0;
  $('tabs').innerHTML=TABS.map(([k,t])=>`<button role="tab" data-t="${k}" aria-selected="${k===tab}">${t}${k==='alertas'&&n?`<span class="tag">${n}</span>`:''}</button>`).join('');
  TABS.forEach(([k])=>$('v-'+k).hidden=k!==tab);if(D)R[tab]()}
