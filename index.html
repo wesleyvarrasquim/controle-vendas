@@ -220,9 +220,12 @@ window.addEventListener('hashchange',()=>{const k=location.hash.slice(1);if(R[k]
 
 /* login */
 const ls=(m,err)=>{$('lst').textContent=m||'';$('lst').className=err?'err':''};
-const traduz=m=>({'Invalid login credentials':'E-mail ou senha incorretos.','Email not confirmed':'Confirme o e-mail antes de entrar (veja sua caixa de entrada).','User already registered':'Este e-mail já tem conta. Use Entrar.'})[m]||m;
+const traduz=m=>({'Invalid login credentials':'E-mail ou senha incorretos.','Email not confirmed':'Confirme o e-mail antes de entrar (veja sua caixa de entrada).','User already registered':'Este e-mail já tem conta. Use Entrar.','Database error saving new user':'Este e-mail já tem conta. Se ainda não confirmou, abra o link enviado para o seu e-mail e depois clique em Entrar.'})[m]||m;
 function tela(logado){$('login').hidden=logado;$('app').hidden=!logado;$('sair').hidden=!logado;$('lmes').hidden=!logado}
-async function entrar(acao,f){const email=String(f.get('email')||'').trim(),senha=String(f.get('senha')||'');
+let enviando=false;
+async function entrar(acao,f){if(enviando)return;enviando=true;const bs=document.querySelectorAll('#fL button');bs.forEach(b=>b.disabled=true);
+ try{await entrar2(acao,f)}finally{enviando=false;bs.forEach(b=>b.disabled=false)}}
+async function entrar2(acao,f){const email=String(f.get('email')||'').trim(),senha=String(f.get('senha')||'');
  if(!email)return ls('Informe o e-mail.',true);
  if(acao==='esqueci'){ls('Enviando…');const r=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});return ls(r.error?traduz(r.error.message):'Se o e-mail tiver conta, chega um link para trocar a senha.',!!r.error)}
  if(senha.length<8)return ls('A senha precisa ter pelo menos 8 caracteres.',true);
